@@ -7,7 +7,7 @@
   "author": "Falcon Software Group (https://falconsg.com)",
   "type": "module",
   "engines": {
-    "node": ">=22.13"
+    "node": ">=22.19"
   },
   "scripts": {
     "demo": "node --disable-warning=ExperimentalWarning demo/start.mjs walkthrough",

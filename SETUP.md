@@ -7,7 +7,7 @@ You need:
 
 - A Cloudflare account with a domain on it. The server gets its own address on that domain. The Workers Paid plan is recommended, because the Free plan allows only 10 ms of computing time per request.
 - A Procore developer account. Procore [offers it free](https://developers.procore.com/documentation/building-apps-create-new).
-- Node 22.13 or newer, and Claude with custom connectors.
+- Node 22.19 or newer, and Claude with custom connectors.
 
 Procore's documentation doesn't mention a charge for a Developer Sandbox, but it doesn't say in so many words that it is free.
 Check that when you create one.

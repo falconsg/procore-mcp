@@ -32,7 +32,7 @@ This project makes sense when:
 
 You don't need a Procore account, keys or a cloud account.
 The demo runs the real server code on your computer against a simulated Procore, with a made-up contractor and two projects.
-It needs Git and Node 22.13 or newer.
+It needs Git and Node 22.19 or newer.
 
 ```bash
 git clone https://github.com/falconsg/procore-mcp.git
