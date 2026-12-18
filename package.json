@@ -1,0 +1,39 @@
+{
+  "name": "procore-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Let Claude read a contractor's Procore projects and propose RFIs and daily log notes that a person approves.",
+  "license": "Apache-2.0",
+  "author": "Falcon Software Group (https://falconsg.com)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "demo": "node --disable-warning=ExperimentalWarning demo/start.mjs walkthrough",
+    "demo:web": "node --disable-warning=ExperimentalWarning demo/start.mjs server",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "build:check": "wrangler deploy --dry-run --outdir dist",
+    "test:runtime": "npm run build:check && node --test test/runtime/worker.test.mjs",
+    "check": "npm run typecheck && npm test && npm run test:runtime"
+  },
+  "dependencies": {
+    "@cloudflare/workers-oauth-provider": "1.4.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "agents": "0.37.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "5.20261214.1",
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "26.6.12",
+    "miniflare": "5.20261210.1",
+    "typescript": "7.0.2",
+    "vite": "8.4.4",
+    "vitest": "5.1.2",
+    "wrangler": "4.175.0"
+  }
+}

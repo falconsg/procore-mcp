@@ -1,0 +1,39 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "procore-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  // nodejs_compat: the MCP handler uses AsyncLocalStorage.
+  // global_fetch_strictly_public: required by workers-oauth-provider when CIMD is enabled.
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+
+  // The server is reachable only at the address you choose here. SETUP.md, step 1.
+  "workers_dev": false,
+  "preview_urls": false,
+  // "routes": [{ "pattern": "procore.example.com", "custom_domain": true }],
+
+  // Keeps the one line per tool call searchable in the Cloudflare dashboard.
+  "observability": { "enabled": true },
+
+  // Encrypted Procore tokens, proposals, sessions and the activity log.
+  "durable_objects": { "bindings": [{ "name": "VAULT", "class_name": "ProcoreVault" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ProcoreVault"] }],
+
+  // Storage for Claude's own sign-in (workers-oauth-provider).
+  // Create with: npx wrangler kv namespace create OAUTH_KV   then paste the id here.
+  "kv_namespaces": [{ "binding": "OAUTH_KV", "id": "REPLACE_WITH_YOUR_KV_ID" }],
+
+  // 60 calls per minute per person.
+  "ratelimits": [{ "name": "RATE_LIMITER", "namespace_id": "1001", "simple": { "limit": 60, "period": 60 } }],
+
+  // Settings that are not secret. PROCORE_CLIENT_ID, PROCORE_CLIENT_SECRET and
+  // TOKEN_ENCRYPTION_KEY are set with `wrangler secret put`, never here.
+  "vars": {
+    "ALLOWED_EMAILS": "",
+    "APPROVER_EMAILS": "",
+    "PROCORE_ENVIRONMENT": "sandbox",
+    "PROCORE_COMPANY_ID": "",
+    "PROCORE_PROJECT_IDS": "",
+    "CREATING_ENABLED": "false"
+  }
+}
