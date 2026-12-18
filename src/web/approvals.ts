@@ -56,7 +56,11 @@ export async function handleApprovals(request: Request, env: Env, services: Serv
   const { vault, proposals } = services;
   const { pathname, searchParams } = new URL(request.url);
   const session = await currentSession(request, env, vault);
-  if (!session) return redirect('/login');
+  if (!session) {
+    if (request.method === 'GET') return redirect('/login');
+    // Browsers silently refuse to follow a form to Procore's sign-in page, so say what happened.
+    return messagePage('You were signed out', 'Nothing was changed. Sign in and try again.', 403, { href: '/login', label: 'Sign in' });
+  }
   const { person } = session;
 
   if (request.method === 'GET') {

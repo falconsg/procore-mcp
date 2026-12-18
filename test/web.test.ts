@@ -129,6 +129,20 @@ describe('signing in', () => {
     expect((await browser.request('/approvals')).headers.get('Location')).toBe('/login');
   });
 
+  it('says so when someone clicks after the session has ended', async () => {
+    const id = await propose();
+    const response = await new Browser().request('/approvals/decide', {
+      method: 'POST',
+      headers: { Origin: ORIGIN },
+      body: new URLSearchParams({ id, decision: 'approve' }),
+    });
+    expect(response.status).toBe(403);
+    const page = await response.text();
+    expect(page).toContain('You were signed out');
+    expect(page).toContain('href="/login"');
+    expect(demo.procore.creates).toHaveLength(0);
+  });
+
   it('removes a Procore sign-in on request', async () => {
     const browser = new Browser();
     await browser.signIn();
