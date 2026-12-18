@@ -1,5 +1,5 @@
 /** The page where a person approves or rejects what Claude proposed. */
-import type { DuplicateCheck, Proposal } from '../proposals/service';
+import { type DuplicateCheck, duplicatesForApprover, isOpen, type Proposal } from '../proposals/service';
 import type { AuditRow, ProposalStatus } from '../vault/store';
 import { escapeHtml, page } from './html';
 
@@ -33,9 +33,10 @@ const STATUS: Record<ProposalStatus, string> = {
 };
 const KIND = { rfi: 'Draft RFI', note: 'Daily log note' } as const;
 
-function buttons(view: ApprovalsView, action: string, options: { value?: string; label: string; primary?: boolean }[], id?: string): string {
-  return `<form method="post" action="${action}" class="actions"><input type="hidden" name="csrf" value="${e(view.csrf)}">
-${id ? `<input type="hidden" name="id" value="${e(id)}">` : ''}${options
+function buttons(view: ApprovalsView, action: string, options: { value?: string; label: string; primary?: boolean }[], hidden: Record<string, string> = {}): string {
+  const fields = Object.entries({ csrf: view.csrf, ...hidden }).map(([name, value]) => `<input type="hidden" name="${name}" value="${e(value)}">`);
+  return `<form method="post" action="${action}" class="actions">${fields.join('')}
+${options
     .map((o) => `<button${o.primary ? ' class="primary"' : ''}${o.value ? ` name="decision" value="${o.value}"` : ''}>${e(o.label)}</button>`)
     .join('')}</form>`;
 }
@@ -56,15 +57,16 @@ function decision(view: ApprovalsView, proposal: Proposal): string {
   const { id, status, summary, recordId } = proposal;
   if (status === 'pending') {
     if (!view.canApprove) return `${duplicateNote(proposal.duplicates)}<p class="soft">Waiting for an approver.</p>`;
+    const duplicates = duplicatesForApprover(proposal);
     const approve = summary.kind === 'rfi' ? 'Approve and create draft' : 'Approve and add note';
-    return `${duplicateNote(proposal.duplicates)}${proposal.note ? `<p class="soft">Last attempt: ${e(proposal.note)}.</p>` : ''}${buttons(
+    return `${duplicateNote(duplicates)}${proposal.note ? `<p class="soft">Last attempt: ${e(proposal.note)}.</p>` : ''}${buttons(
       view,
       '/approvals/decide',
       [
-        { value: 'approve', label: proposal.duplicates.found.length ? `Not a duplicate. ${approve}` : approve, primary: true },
+        { value: 'approve', label: duplicates.found.length ? `Not a duplicate. ${approve}` : approve, primary: true },
         { value: 'reject', label: 'Reject' },
       ],
-      id,
+      { id, seen: duplicates.found.map((d) => d.id).join(',') },
     )}`;
   }
   const where = summary.kind === 'rfi' ? `an RFI with <strong class="keep">${e(id)}</strong> as its reference` : `a note that ends with <strong class="keep">${e(id)}</strong>`;
@@ -75,7 +77,7 @@ function decision(view: ApprovalsView, proposal: Proposal): string {
     : [{ value: 'found', label: 'It is there and correct' }, { value: 'missing', label: 'It is not there' }];
   return `<div class="note"><strong>${title}</strong>
 <p>${e(proposal.note)}</p><p>Nothing else can be created until this is settled. ${look} for ${where}${recordId ? ` (record ${e(recordId)})` : ''}.</p></div>
-${view.canApprove ? buttons(view, '/approvals/resolve', answers, id) : ''}`;
+${view.canApprove ? buttons(view, '/approvals/resolve', answers, { id }) : ''}`;
 }
 
 function card(view: ApprovalsView, proposal: Proposal): string {
@@ -101,7 +103,6 @@ function history(view: ApprovalsView, proposals: Proposal[]): string {
 }
 
 export function approvalsPage(view: ApprovalsView): string {
-  const isOpen = (p: Proposal) => ['pending', 'creating', 'uncertain'].includes(p.status);
   const open = view.proposals.filter(isOpen);
   const audit = view.audit
     .map((a) => `<tr><td class="keep">${time(a.at)}</td><td>${e(a.who)}</td><td>${e(a.action)}</td><td>${e(a.detail)}</td></tr>`)

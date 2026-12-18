@@ -25,7 +25,8 @@ export interface Summary {
 }
 
 export interface PossibleDuplicate {
-  recordId: string;
+  /** The record in Procore, or our own proposal number when the record's id was never learned. */
+  id: string;
   label: string;
 }
 
@@ -39,7 +40,10 @@ export interface Proposal {
   id: string;
   status: ProposalStatus;
   summary: Summary;
+  /** What the proposer's own sign-in found. */
   duplicates: DuplicateCheck;
+  /** What an approver's sign-in found later. It may name private records, so only approvers see it. */
+  approverDuplicates: DuplicateCheck | null;
   created: number;
   createdBy: string;
   decided: number | null;
@@ -69,9 +73,25 @@ const newId = () =>
 const weekday = (date: string) => new Date(`${date}T00:00:00Z`).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
 
 export function toProposal(row: ProposalRow): Proposal {
-  const { company: _company, plan, duplicates, ...rest } = row;
-  return { ...rest, summary: (JSON.parse(plan) as Plan).summary, duplicates: JSON.parse(duplicates) as DuplicateCheck };
+  const { company: _company, plan, duplicates, approverDuplicates, ...rest } = row;
+  return {
+    ...rest,
+    summary: (JSON.parse(plan) as Plan).summary,
+    duplicates: JSON.parse(duplicates) as DuplicateCheck,
+    approverDuplicates: approverDuplicates ? (JSON.parse(approverDuplicates) as DuplicateCheck) : null,
+  };
 }
+
+/** Every look-alike an approver should see: the proposer's finds and those of earlier approval attempts. */
+export function duplicatesForApprover({ duplicates, approverDuplicates }: Proposal): DuplicateCheck {
+  if (!approverDuplicates) return duplicates;
+  const later = new Set(approverDuplicates.found.map((d) => d.id));
+  return { found: [...approverDuplicates.found, ...duplicates.found.filter((d) => !later.has(d.id))], complete: approverDuplicates.complete };
+}
+
+export const isOpen = ({ status }: Proposal) => ['pending', 'creating', 'uncertain'].includes(status);
+
+const fingerprintOf = (draft: Draft) => sha256(JSON.stringify(draft));
 
 export class ProposalService {
   constructor(
@@ -85,10 +105,10 @@ export class ProposalService {
     return this.options.creatingEnabled;
   }
 
-  async propose(draft: Draft, who: Person): Promise<{ proposal: Proposal; existing: boolean }> {
+  async propose(draft: Draft, who: Person): Promise<{ proposal: Proposal; existing: 'mine' | 'a colleague' | null }> {
     const procore = this.procoreFor(who);
     const summary = await this.describe(procore, draft);
-    const fingerprint = await sha256(JSON.stringify(draft));
+    const fingerprint = await fingerprintOf(draft);
     const duplicates = await this.findDuplicates(procore, draft, fingerprint);
 
     const id = newId();
@@ -103,12 +123,14 @@ export class ProposalService {
     });
     if ('full' in saved) throw badInput('Too many proposals are waiting. Someone has to approve or reject some first');
     if (!saved.existing) await this.log(who, 'proposed', id);
-    return { proposal: toProposal(saved.proposal), existing: saved.existing };
+    const existing = !saved.existing ? null : saved.proposal.createdBy === who.email ? 'mine' : 'a colleague';
+    // A colleague's proposal may list records this person cannot open, so answer with what they found themselves.
+    return { proposal: { ...toProposal(saved.proposal), duplicates }, existing };
   }
 
-  /** With `createdBy`, only that person's proposals. */
-  async list(createdBy: string | null, limit = 50): Promise<Proposal[]> {
-    return (await this.vault.proposals(this.options.company, createdBy, limit)).map(toProposal);
+  /** Every open proposal and the newest decided ones. With `createdBy`, only that person's. */
+  async list(createdBy: string | null, decided = 50): Promise<Proposal[]> {
+    return (await this.vault.proposals(this.options.company, createdBy, decided)).map(toProposal);
   }
 
   async reject(id: string, who: Person): Promise<boolean> {
@@ -129,11 +151,12 @@ export class ProposalService {
    * Create an approved proposal once.
    *
    * 1. Check that the project and people are still what the person saw.
-   * 2. Look for new look-alikes. If one appeared, show it and ask again.
+   * 2. Look for look-alikes again. If there is one that was not on the page the
+   *    person clicked on (`seen`), show it and ask again.
    * 3. Claim the proposal in the vault, so a double click cannot create two.
    * 4. Send it, read it back, and compare.
    */
-  async approve(id: string, who: Person): Promise<ApprovalResult> {
+  async approve(id: string, who: Person, seen: string[]): Promise<ApprovalResult> {
     if (!this.options.creatingEnabled) {
       return { outcome: 'blocked', message: 'Creating records is switched off on this server (CREATING_ENABLED).' };
     }
@@ -152,11 +175,10 @@ export class ProposalService {
           message: 'The project or the RFI Manager was renamed in Procore since this was proposed. Reject it and ask for a new proposal.',
         };
       }
-      const shown = new Set((JSON.parse(row.duplicates) as DuplicateCheck).found.map((d) => d.recordId));
-      const found = await this.findDuplicates(procore, draft, null);
-      if (found.found.some((d) => !shown.has(d.recordId))) {
-        await this.vault.setDuplicates(id, JSON.stringify(found));
-        return { outcome: 'review_again', message: 'A similar record has appeared in Procore. Check it below, then approve again if this one is still right.' };
+      const now = await this.findDuplicates(procore, draft, await fingerprintOf(draft));
+      if (now.found.some((d) => !seen.includes(d.id))) {
+        await this.vault.setApproverDuplicates(id, JSON.stringify(now));
+        return { outcome: 'review_again', message: 'There is a similar record that your page did not show. Check it below, then approve again if this one is still right.' };
       }
     } catch (error) {
       if (error instanceof ProcoreError) return { outcome: 'try_again', message: `Nothing was created. ${error.message}.` };
@@ -201,7 +223,11 @@ export class ProposalService {
         return { outcome: refused ? 'failed' : 'try_again', message: `Nothing was created. ${error.message}.` };
       }
       const reason = error instanceof ProcoreError ? error.message : 'The answer from Procore could not be read';
-      return this.unclear(id, recordId, `${reason}. The record may have been saved.`);
+      return this.unclear(
+        id,
+        recordId,
+        recordId ? `Procore created record ${recordId}, but it could not be checked. ${reason}.` : `${reason}. The record may have been saved.`,
+      );
     }
   }
 
@@ -248,7 +274,7 @@ export class ProposalService {
   }
 
   /** An RFI with the same subject in this project, or the same note on the same day. */
-  private async findDuplicates(procore: ProcoreClient, draft: Draft, fingerprint: string | null): Promise<DuplicateCheck> {
+  private async findDuplicates(procore: ProcoreClient, draft: Draft, fingerprint: string): Promise<DuplicateCheck> {
     const { rows, complete } =
       draft.kind === 'rfi' ? await procore.searchRfis(draft.projectId, draft.subject) : await procore.notes(draft.projectId, draft.date);
     const isSame = (r: Row) =>
@@ -257,11 +283,13 @@ export class ProposalService {
       draft.kind === 'rfi'
         ? `${r.full_number || r.number ? `RFI ${r.full_number ?? r.number}` : 'Draft RFI'} "${r.subject}", ${String(r.status).replaceAll('_', ' ')}`
         : `Note by ${r.created_by?.name ?? 'someone'}: "${String(r.comment).slice(0, 200)}"`;
-    const found = rows.filter(isSame).slice(0, 10).map((r) => ({ recordId: String(r.id), label: label(r) }));
+    const found = rows.filter(isSame).slice(0, 10).map((r) => ({ id: String(r.id), label: label(r) }));
 
-    const twin = fingerprint ? await this.vault.createdTwin(this.options.company, fingerprint) : null;
-    if (twin?.recordId && !found.some((d) => d.recordId === twin.recordId)) {
-      found.push({ recordId: twin.recordId, label: `Created earlier through this server as ${twin.id}` });
+    // Our own memory, in case Procore's search misses it.
+    const twin = await this.vault.createdTwin(this.options.company, fingerprint);
+    const twinId = twin && (twin.recordId ?? twin.id);
+    if (twinId && !found.some((d) => d.id === twinId)) {
+      found.push({ id: twinId, label: `Created earlier through this server as ${twin.id}` });
     }
     return { found, complete };
   }

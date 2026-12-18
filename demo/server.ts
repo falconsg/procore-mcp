@@ -7,12 +7,14 @@ import { mcpApiHandler } from '../src/mcp/handler';
 import { noteFrom, rfiFrom } from '../src/proposals/draft';
 import { APPROVAL_PATHS, handleApprovals } from '../src/web/approvals';
 import { redirect } from '../src/web/cookies';
+import { messagePage } from '../src/web/html';
 import { createSession } from '../src/web/login';
-import { type DemoEnvironment, demoEnvironment } from './environment';
+import { type DemoEnvironment, demoEnvironment, demoSignIn } from './environment';
 import { CLINIC, demoDay, PEOPLE } from './fake-procore';
 
 const PORT = Number(process.env.PORT ?? 8788);
 const ORIGIN = `http://localhost:${PORT}`;
+const background = { waitUntil() {}, passThroughOnException() {} };
 
 async function toRequest(message: IncomingMessage): Promise<Request> {
   const chunks: Buffer[] = [];
@@ -30,6 +32,9 @@ export async function run(): Promise<void> {
   globalThis.fetch = ((input: string, init?: RequestInit) =>
     String(input).includes('.procore.com') ? demo.procore.fetch(String(input), init) : realFetch(input, init)) as typeof fetch;
   await seed(demo);
+  // The session stays here instead of in the browser, because Safari refuses secure cookies on http://localhost.
+  const signIn = async () => (await createSession(demo.vault, await demoSignIn(demo, 'morgan'))).split(';')[0];
+  let session = await signIn();
 
   const server = createServer(async (message, reply) => {
     try {
@@ -39,17 +44,19 @@ export async function run(): Promise<void> {
       if (message.headers.host !== `localhost:${PORT}` && message.headers.host !== `127.0.0.1:${PORT}`) {
         response = new Response('This demo only answers on localhost', { status: 421 });
       } else if (pathname === '/mcp') {
-        const ctx = { props: demo.jordan, waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
-        response = await mcpApiHandler.fetch(request, demo.env, ctx);
+        response = await mcpApiHandler.fetch(request, demo.env, { ...background, props: demo.jordan } as unknown as ExecutionContext);
       } else if (pathname === '/login') {
-        response = redirect('/approvals', [await createSession(demo.vault, demo.morgan)]);
+        response = redirect('/approvals');
+        session = await signIn();
       } else if (APPROVAL_PATHS.includes(pathname)) {
-        response = await handleApprovals(request, demo.env, demo.services);
+        request.headers.set('Cookie', session);
+        response = await handleApprovals(request, demo.env, demo.services, background);
+      } else if (pathname === '/') {
+        response = messagePage('Procore for Claude', 'This is the demo.', 200, { href: '/approvals', label: 'Open approvals' });
       } else {
-        response = pathname === '/' ? redirect('/approvals') : new Response('Not found', { status: 404 });
+        response = new Response('Not found', { status: 404 });
       }
       for (const [name, value] of response.headers) if (name !== 'set-cookie') reply.setHeader(name, value);
-      reply.setHeader('set-cookie', response.headers.getSetCookie());
       reply.writeHead(response.status).end(Buffer.from(await response.arrayBuffer()));
     } catch (error) {
       console.error(error);
@@ -74,7 +81,7 @@ async function seed({ services, jordan, morgan }: DemoEnvironment): Promise<void
     noteFrom({ project_id: CLINIC, date: demoDay(-1), comment: 'Inspector asked for photos of the entry slab before backfill.', is_issue: false }),
     jordan,
   );
-  await proposals.approve(earlier.proposal.id, morgan);
+  await proposals.approve(earlier.proposal.id, morgan, []);
   await proposals.propose(
     rfiFrom({
       project_id: CLINIC,

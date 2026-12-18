@@ -6,7 +6,7 @@
  * today, so something is always overdue.
  */
 import type { Fetcher } from '../src/http';
-import { todayIn } from '../src/procore/client';
+import { dateIn } from '../src/procore/client';
 
 export const DEMO_COMPANY = { id: 4021, name: 'Example Builders (demo)' };
 export const CLINIC = 70101;
@@ -20,7 +20,7 @@ const ZONE = 'US/Pacific';
 
 /** A date relative to today at the job site, YYYY-MM-DD. */
 export const demoDay = (offset: number) =>
-  new Date(Date.parse(`${todayIn(ZONE)}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+  new Date(Date.parse(`${dateIn(ZONE)}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
 
 const person = (id: number, name: string, login: string) => ({ id, name, login });
 export const PEOPLE = {
@@ -260,7 +260,7 @@ export class FakeProcore {
       const sign = q.get('sort[direction]') === 'desc' ? -1 : 1;
       const rows = rfis
         .filter((r) => !q.has('filters[status]') || r.status === q.get('filters[status]'))
-        .filter((r) => !q.has('filters[overdue]') || (r.status === 'open' && r.due_date < todayIn(ZONE))) // presence alone, like the real one
+        .filter((r) => !q.has('filters[overdue]') || (r.status === 'open' && r.due_date < dateIn(ZONE))) // presence alone, like the real one
         .filter((r) => contains(`${r.subject} ${r.number}`, q.get('search')))
         .sort((a, b) => sign * String(a[key]).localeCompare(String(b[key])));
       return this.page(url, rows.map(({ questions: _q, ...r }) => r));
@@ -280,8 +280,9 @@ export class FakeProcore {
         .sort((a, b) => a.due_date.localeCompare(b.due_date));
       return this.page(url, rows);
     }
-    const date = q.get('log_date') ?? todayIn(ZONE);
-    const onDay = (rows: Row[]) => here(rows).filter((r) => r.date === date);
+    const date = q.get('log_date') ?? dateIn(ZONE);
+    // Only approved entries unless asked for more, like the real one.
+    const onDay = (rows: Row[]) => here(rows).filter((r) => r.date === date && (r.status !== 'pending' || q.get('filters[status]') === 'all'));
     if (rest === 'daily_logs/counts') {
       return this.page(url, Object.entries(this.data.logs).map(([name, rows], position) => ({ module_name: name.replace(/s$/, ''), count: onDay(rows).length, position })));
     }

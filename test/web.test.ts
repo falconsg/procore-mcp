@@ -8,6 +8,7 @@ import { webHandler } from '../src/web/router';
 
 const ORIGIN = 'https://procore.example.com';
 let demo: DemoEnvironment;
+const background = { waitUntil: vi.fn() };
 
 beforeEach(async () => {
   demo = await demoEnvironment();
@@ -27,7 +28,7 @@ class Browser {
   async request(path: string, init: RequestInit = {}, env: Env = demo.env): Promise<Response> {
     const headers = new Headers(init.headers);
     headers.set('Cookie', [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; '));
-    const response = await webHandler.fetch(new Request(ORIGIN + path, { ...init, headers }), env as never);
+    const response = await webHandler.fetch(new Request(ORIGIN + path, { ...init, headers }), env as never, background);
     for (const cookie of response.headers.getSetCookie()) {
       expect(cookie).toMatch(/^__Host-.+; Path=\/; .*Secure; HttpOnly; SameSite=Lax$/);
       const [name, value] = cookie.split(';')[0].split(/=(.*)/s);
@@ -168,6 +169,30 @@ describe('deciding', () => {
     expect(html).toContain('Saved as a draft RFI');
     expect(html).toContain(`href="https://sandbox.procore.com/${CLINIC}/project/rfi/show/9500"`);
     expect(demo.procore.creates).toMatchObject([{ by: 'morgan@example.com' }]);
+  });
+
+  it('keeps creating when the person closes the page', async () => {
+    background.waitUntil.mockClear();
+    await browser.post('/approvals/decide', { id: await propose(), decision: 'approve' });
+    expect(background.waitUntil).toHaveBeenCalledWith(expect.any(Promise));
+  });
+
+  it('counts only the warnings that were on the page', async () => {
+    const id = await propose();
+    demo.procore.data.rfis.push({ ...demo.procore.data.rfis[0], id: 9300, subject: 'Temporary power' });
+    const decide = (seen: string) => browser.post('/approvals/decide', { id, decision: 'approve', seen });
+    const html = await (await decide('')).text();
+    expect(html).toContain('This may already be in Procore');
+    expect(html).toContain('name="seen" value="9300"');
+    await decide('');
+    expect(demo.procore.creates).toHaveLength(0);
+    await decide('9300');
+    expect(demo.procore.creates).toHaveLength(1);
+  });
+
+  it('shows every waiting proposal, however many there are', async () => {
+    for (let i = 0; i < 60; i++) await propose(`Question ${i}?`);
+    expect((await browser.page()).match(/<section class="card"/g)).toHaveLength(60);
   });
 
   it('rejects without creating', async () => {

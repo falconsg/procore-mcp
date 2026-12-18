@@ -17,13 +17,11 @@ These steps were written from Procore's documentation and have not been carried 
 ## 1. Choose the address
 
 Pick an address on your domain, for example `procore.example.com`.
-In `wrangler.jsonc`, uncomment the `routes` line and put your address in it.
-The file switches off Cloudflare's shared test addresses, so this is the only way to reach the server.
 
-Then sign in and create the storage for Claude's sign-in:
+Then download the code, sign in to Cloudflare, and create the storage for Claude's sign-in:
 
 ```bash
-npm install
+git clone https://github.com/falconsg/procore-mcp.git && cd procore-mcp && npm install
 ```
 
 ```bash
@@ -34,7 +32,10 @@ npx wrangler login
 npx wrangler kv namespace create OAUTH_KV
 ```
 
-Paste the ID it prints into `kv_namespaces` in `wrangler.jsonc`.
+Now open `wrangler.jsonc`:
+
+- Uncomment the `routes` line and put your address in it. The file switches off Cloudflare's shared test addresses, so this is the only way to reach the server.
+- Paste the ID from the last command into `kv_namespaces`.
 
 ## 2. Create the Procore sandbox and app
 
@@ -66,7 +67,7 @@ In `wrangler.jsonc`:
 | `PROCORE_ENVIRONMENT` | `sandbox` |
 | `PROCORE_COMPANY_ID` | The Sandbox Company ID |
 | `PROCORE_PROJECT_IDS` | Leave empty for every project a person can see, or list project IDs separated by commas |
-| `CREATING_ENABLED` | `true` when you are ready to create records, otherwise `false` |
+| `CREATING_ENABLED` | Leave it `false` for now. Step 6 turns it on. |
 
 Deploy once, so there is a server to give the secrets to:
 
@@ -118,7 +119,8 @@ Two points to check in your sandbox, because Procore's documentation is not expl
 2. In Claude, add a custom connector with the address `https://procore.example.com/mcp`, and sign in to Procore.
 3. Ask Claude: "Which RFIs are open in the sandbox project?"
 4. Ask Claude: "Propose a test RFI asking which paint color to use in the lobby."
-5. Approve it, then open the link and look at the draft in Procore. Its Reference field has the proposal number.
+5. Set `CREATING_ENABLED` to `true` in `wrangler.jsonc` and run `npx wrangler deploy`. Until then, nothing can be approved.
+6. On the approval page, approve the test RFI, then open the link and look at the draft in Procore. Its Reference field has the proposal number.
 
 ## Done when
 
@@ -136,4 +138,4 @@ Two points to check in your sandbox, because Procore's documentation is not expl
 3. **Get the production credentials.** On the **Credentials** tab, add the same two redirect addresses to the production panel and choose **Generate Client Secret**. Procore shows it once.
 4. **Install it.** Someone with Admin on the company's Directory tool goes to **App Management > Install App > Install Custom App** and pastes the Production Installation Key. [Procore's guide](https://support.procore.com/products/online/user-guide/company-level/admin/tutorials/install-a-custom-app)
 5. **Change the settings.** Set `PROCORE_ENVIRONMENT` to `production` and `PROCORE_COMPANY_ID` to your company's ID, and start with one project in `PROCORE_PROJECT_IDS`. Set `PROCORE_CLIENT_ID` and `PROCORE_CLIENT_SECRET` to the production values, then deploy.
-6. **Connect again.** Everyone signs in again, because sandbox sign-ins don't carry over. Sandbox proposals stay separate from real ones.
+6. **Connect again.** Sandbox sign-ins don't carry over. Everyone signs in again on the approval page, and disconnects and reconnects the connector in Claude, which doesn't ask for this by itself. Sandbox proposals stay separate from real ones.

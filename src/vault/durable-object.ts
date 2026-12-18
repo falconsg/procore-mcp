@@ -27,7 +27,7 @@ export class ProcoreVault extends DurableObject<Env> {
   proposal(...a: Args<'proposal'>) { return this.store.proposal(...a); }
   proposals(...a: Args<'proposals'>) { return this.store.proposals(...a); }
   createdTwin(...a: Args<'createdTwin'>) { return this.store.createdTwin(...a); }
-  setDuplicates(...a: Args<'setDuplicates'>) { return this.store.setDuplicates(...a); }
+  setApproverDuplicates(...a: Args<'setApproverDuplicates'>) { return this.store.setApproverDuplicates(...a); }
   reject(...a: Args<'reject'>) { return this.store.reject(...a); }
   claim(...a: Args<'claim'>) { return this.store.claim(...a); }
   finish(...a: Args<'finish'>) { return this.store.finish(...a); }

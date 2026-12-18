@@ -54,7 +54,7 @@ export async function run(): Promise<void> {
   say(`Records created in Procore: ${created()}`);
 
   heading('5. A person approves, and clicks twice');
-  const clicks = await Promise.all([proposals.approve(id, morgan), proposals.approve(id, morgan)]);
+  const clicks = await Promise.all([proposals.approve(id, morgan, []), proposals.approve(id, morgan, [])]);
   for (const click of clicks) say(click.message);
   say(`Records created in Procore: ${created()}`);
 
@@ -70,11 +70,11 @@ export async function run(): Promise<void> {
   const lost = (await note('Level 2 rough-in stopped at grid B, waiting for RFI 12.')).data.proposal.id;
   const next = (await note('Electrical crew moved to level 1.')).data.proposal.id;
   demo.procore.nextCreate = 'saved_but_no_answer';
-  say((await proposals.approve(lost, morgan)).message);
-  say(`Next approval: ${(await proposals.approve(next, morgan)).message}`);
+  say((await proposals.approve(lost, morgan, [])).message);
+  say(`Next approval: ${(await proposals.approve(next, morgan, [])).message}`);
   await proposals.resolve(lost, true, morgan);
   say('The person finds the note in Procore and confirms it.');
-  say(`Next approval again: ${(await proposals.approve(next, morgan)).message}`);
+  say(`Next approval again: ${(await proposals.approve(next, morgan, [])).message}`);
 
   heading('8. Result');
   say(`Claude proposed 3 records. ${PEOPLE.morgan.name} approved each one, and Procore has ${created()} new records.`);

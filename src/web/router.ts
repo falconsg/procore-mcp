@@ -6,7 +6,7 @@ import { allowedProjects, companyId, hosts } from '../procore/environment';
 import { ProcoreError } from '../procore/errors';
 import { buildServices } from '../services';
 import { vaultFor } from '../vault/durable-object';
-import { APPROVAL_PATHS, handleApprovals } from './approvals';
+import { APPROVAL_PATHS, type Background, handleApprovals } from './approvals';
 import { messagePage } from './html';
 import { handleLogin } from './login';
 
@@ -30,7 +30,7 @@ export function setupProblem(env: Env): string | null {
 type HandlerEnv = Env & { OAUTH_PROVIDER: OAuthHelpers };
 
 export const webHandler = {
-  async fetch(request: Request, env: HandlerEnv): Promise<Response> {
+  async fetch(request: Request, env: HandlerEnv, ctx: Background): Promise<Response> {
     const { pathname } = new URL(request.url);
     try {
       if (pathname === '/' && request.method === 'GET') {
@@ -49,7 +49,7 @@ export const webHandler = {
       if ((pathname === '/login' || pathname === '/login/callback') && request.method === 'GET') {
         return await handleLogin(request, env, services.vault, services.fetcher);
       }
-      if (APPROVAL_PATHS.includes(pathname)) return await handleApprovals(request, env, services);
+      if (APPROVAL_PATHS.includes(pathname)) return await handleApprovals(request, env, services, ctx);
       return new Response('Not found', { status: 404 });
     } catch (error) {
       console.error(JSON.stringify({ event: 'page_error', path: pathname, message: error instanceof Error ? error.message : 'unknown' }));

@@ -12,7 +12,7 @@ import type { Logger, Outcome } from '../log';
 import { type ProcoreClient, RECORD_STATUSES } from '../procore/client';
 import { ProcoreError } from '../procore/errors';
 import { DateInput, type Draft, IdInput, NoteInput, noteFrom, RfiInput, rfiFrom } from '../proposals/draft';
-import type { Proposal, ProposalService } from '../proposals/service';
+import { isOpen, type Proposal, type ProposalService } from '../proposals/service';
 import type { RateLimiter } from '../rate-limit';
 
 export const SERVER_INSTRUCTIONS = [
@@ -167,7 +167,7 @@ export function buildMcpServer(deps: ServerDeps): McpServer {
   tool(
     'get_daily_log',
     'Get a daily log',
-    'The daily log of one project for one day: weather, workers on site, notes, delays, deliveries, visitors, inspections, safety violations and accidents. Read-only.',
+    'The daily log of one project for one day: weather, workers on site, notes, delays, deliveries, visitors, inspections, safety violations and accidents. Entries that still wait for approval in Procore are left out. Read-only.',
     z.strictObject({ project_id: projectId, date: DateInput.describe('YYYY-MM-DD') }),
     READ,
     ({ project_id, date }) => procore.dailyLog(project_id, date),
@@ -191,9 +191,11 @@ export function buildMcpServer(deps: ServerDeps): McpServer {
   const propose = async (draft: Draft) => {
     const { proposal, existing } = await proposals.propose(draft, person);
     return {
-      message: existing
-        ? 'This exact proposal is already open, so no second one was created.'
-        : 'Proposed. Nothing is in Procore yet: a person has to approve it.',
+      message: {
+        mine: 'This exact proposal is already open, so no second one was created.',
+        'a colleague': 'A colleague has already proposed exactly this and it is still open, so no second one was created. It is listed under their proposals, not under yours.',
+        none: 'Proposed. Nothing is in Procore yet: a person has to approve it.',
+      }[existing ?? 'none'],
       approve_at: deps.approvalsUrl,
       proposal: view(proposal),
     };
@@ -220,10 +222,13 @@ export function buildMcpServer(deps: ServerDeps): McpServer {
   tool(
     'get_proposals',
     'Check proposals',
-    'Your recent proposals and what happened to them. Only "created" means the record is in Procore. Read-only.',
+    'Your own proposals, newest first, and what happened to them. Only "created" means the record is in Procore. Read-only.',
     z.strictObject({ limit: z.number().int().min(1).max(50).default(10) }),
     READ,
-    async ({ limit }) => ({ approve_at: deps.approvalsUrl, proposals: (await proposals.list(person.email, limit)).map(view) }),
+    async ({ limit }) => {
+      const all = (await proposals.list(person.email)).sort((a, b) => b.created - a.created);
+      return { approve_at: deps.approvalsUrl, total_open: all.filter(isOpen).length, proposals: all.slice(0, limit).map(view) };
+    },
   );
 
   return server;

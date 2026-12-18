@@ -63,6 +63,10 @@ export async function demoEnvironment(overrides: Partial<Env> = {}): Promise<Dem
   } satisfies Env;
   const waits: number[] = [];
   const services = buildServices(env, vault, procore.fetch, async (ms) => void waits.push(ms));
-  const signIn = (code: string) => finishSignIn(env, vault, { code, redirectUri: 'http://localhost/login/callback' }, procore.fetch);
-  return { env, vault, procore, services, waits, jordan: await signIn('jordan'), morgan: await signIn('morgan') };
+  const base = { env, vault, procore };
+  return { ...base, services, waits, jordan: await demoSignIn(base, 'jordan'), morgan: await demoSignIn(base, 'morgan') };
 }
+
+/** What happens after someone signs in on Procore's own page. */
+export const demoSignIn = ({ env, vault, procore }: Pick<DemoEnvironment, 'env' | 'vault' | 'procore'>, who: 'jordan' | 'morgan') =>
+  finishSignIn(env, vault, { code: who, redirectUri: 'http://localhost/login/callback' }, procore.fetch);

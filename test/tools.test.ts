@@ -4,7 +4,7 @@ import { APARTMENTS, CLINIC, demoDay } from '../demo/fake-procore';
 import { connectClient } from '../demo/mcp-client';
 import type { Env, Person } from '../src/env';
 import type { ToolCallLog } from '../src/log';
-import { todayIn } from '../src/procore/client';
+import { dateIn } from '../src/procore/client';
 
 const setUp = async (overrides: Partial<Env> = {}, who: (demo: DemoEnvironment) => Person = (d) => d.jordan) => {
   const demo = await demoEnvironment(overrides);
@@ -77,9 +77,9 @@ describe('projects', () => {
 
   it('uses the date at the job site', () => {
     const lateEvening = new Date('2026-12-18T05:00:00Z');
-    expect(todayIn('US/Pacific', lateEvening)).toBe('2026-12-17');
-    expect(todayIn('US/Eastern', lateEvening)).toBe('2026-12-18');
-    expect(todayIn(undefined, lateEvening)).toBe('2026-12-18');
+    expect(dateIn('US/Pacific', lateEvening)).toBe('2026-12-17');
+    expect(dateIn('US/Eastern', lateEvening)).toBe('2026-12-18');
+    expect(dateIn(undefined, lateEvening)).toBe('2026-12-18');
   });
 });
 
@@ -108,6 +108,12 @@ describe('RFIs', () => {
     const { data } = await call('get_rfi', { project_id: CLINIC, rfi_id: 9003 });
     expect(data.questions).toMatchObject([{ by: 'Jordan Sample', answers: [{ by: 'Riley Testcase', official: true, text: 'Use 3/4 inch.' }] }]);
     expect((await call('get_rfi', { project_id: CLINIC, rfi_id: 9001 })).data.schedule_impact_days).toBe('yes known: 3');
+  });
+
+  it("gives dates as they are at the project, not in UTC", async () => {
+    const { demo, call } = await setUp();
+    demo.procore.data.rfis[0].created_at = '2026-12-18T02:00:00Z'; // 6 pm on the 17th in Los Angeles
+    expect((await call('get_rfi', { project_id: CLINIC, rfi_id: demo.procore.data.rfis[0].id })).data.created).toBe('2026-12-17');
   });
 
   it("uses each person's own access: a private RFI stays hidden from others", async () => {

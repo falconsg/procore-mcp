@@ -26,8 +26,10 @@ export interface ProposalRow {
   status: ProposalStatus;
   /** JSON: what the person sees and what will be created. */
   plan: string;
-  /** JSON: look-alike records found when it was proposed or last checked. */
+  /** JSON: look-alike records the proposer's sign-in found. */
   duplicates: string;
+  /** JSON: look-alike records an approver's sign-in found later. */
+  approverDuplicates: string | null;
   created: number;
   createdBy: string;
   decided: number | null;
@@ -50,7 +52,7 @@ const CREATING_STUCK_MS = 120_000;
 /** Claude's own access lasts 30 days at most, so tokens unused for longer have no purpose. */
 const UNUSED_SIGN_IN_MS = 30 * DAY_MS;
 const MAX_PENDING = 100;
-const COLUMNS = `id, company, status, plan, duplicates, created, created_by AS createdBy, decided,
+const COLUMNS = `id, company, status, plan, duplicates, approver_duplicates AS approverDuplicates, created, created_by AS createdBy, decided,
   decided_by AS decidedBy, record_id AS recordId, note`;
 
 export class VaultStore {
@@ -63,7 +65,7 @@ export class VaultStore {
         id TEXT PRIMARY KEY, person TEXT NOT NULL, email TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS proposals(
         id TEXT PRIMARY KEY, company TEXT NOT NULL, fingerprint TEXT NOT NULL,
-        status TEXT NOT NULL, plan TEXT NOT NULL, duplicates TEXT NOT NULL,
+        status TEXT NOT NULL, plan TEXT NOT NULL, duplicates TEXT NOT NULL, approver_duplicates TEXT,
         created INTEGER NOT NULL, created_by TEXT NOT NULL,
         decided INTEGER, decided_by TEXT, record_id TEXT, note TEXT);
       CREATE INDEX IF NOT EXISTS proposals_by_fingerprint ON proposals(company, fingerprint);
@@ -200,16 +202,22 @@ export class VaultStore {
     return this.rows<ProposalRow>(`SELECT ${COLUMNS} FROM proposals WHERE id = ?`, id)[0] ?? null;
   }
 
-  /** The newest proposals. Ones that need checking come first, because they hold up the rest, then ones that wait. With `createdBy`, only that person's. */
-  proposals(company: string, createdBy: string | null, limit: number): ProposalRow[] {
-    return this.rows<ProposalRow>(
-      `SELECT ${COLUMNS} FROM proposals WHERE company = ? AND (? IS NULL OR created_by = ?)
-       ORDER BY status IN ('uncertain', 'creating') DESC, status = 'pending' DESC, created DESC LIMIT ?`,
-      company,
-      createdBy,
-      createdBy,
-      limit,
-    );
+  /**
+   * Every open proposal and the newest decided ones. Ones that need checking come first,
+   * because they hold up the rest, then ones that wait. With `createdBy`, only that person's.
+   */
+  proposals(company: string, createdBy: string | null, decided: number): ProposalRow[] {
+    const select = (open: boolean, limit: number) =>
+      this.rows<ProposalRow>(
+        `SELECT ${COLUMNS} FROM proposals
+         WHERE company = ? AND (? IS NULL OR created_by = ?) AND status ${open ? '' : 'NOT'} IN ('pending', 'creating', 'uncertain')
+         ORDER BY status = 'pending', created DESC LIMIT ?`,
+        company,
+        createdBy,
+        createdBy,
+        limit,
+      );
+    return [...select(true, -1), ...select(false, decided)];
   }
 
   /** An earlier proposal with exactly the same content that was created. */
@@ -224,8 +232,8 @@ export class VaultStore {
     );
   }
 
-  setDuplicates(id: string, duplicates: string): void {
-    this.sql.exec("UPDATE proposals SET duplicates = ? WHERE id = ? AND status = 'pending'", duplicates, id);
+  setApproverDuplicates(id: string, duplicates: string): void {
+    this.sql.exec("UPDATE proposals SET approver_duplicates = ? WHERE id = ? AND status = 'pending'", duplicates, id);
   }
 
   reject(id: string, who: string, now: number): boolean {

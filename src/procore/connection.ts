@@ -78,6 +78,8 @@ async function seesCompany(config: ProcoreConfig, tokens: Tokens, fetcher: Fetch
   return false;
 }
 
+/** Refresh this long before the access token ends, so it cannot end halfway through a request. */
+const SPARE_MS = 60_000;
 const REFRESH_WAITS_MS = [250, 500, 1000, 2000];
 
 /** A valid access token for this person, refreshed when it has under a minute left. */
@@ -92,7 +94,7 @@ export async function getAccessToken(
     const data = await vault.signIn(personKey);
     if (!data) throw signInAgain();
     const saved = await unseal<SavedSignIn>(data, config.TOKEN_ENCRYPTION_KEY, purpose(personKey));
-    if (saved.accessExpiresAt > now + 60_000) return saved.accessToken;
+    if (saved.accessExpiresAt > now + SPARE_MS) return saved.accessToken;
 
     const lease = randomToken();
     const locked = await vault.beginRefresh(personKey, lease, now);
@@ -116,6 +118,10 @@ async function refresh(
   try {
     // Use the tokens that came with the lease, not the copy read before it.
     const latest = await unseal<SavedSignIn>(locked, config.TOKEN_ENCRYPTION_KEY, purpose(personKey));
+    if (latest.accessExpiresAt > Date.now() + SPARE_MS) {
+      keep = locked; // another request refreshed it just before we got the lease
+      return latest.accessToken;
+    }
     const tokens = await requestTokens(
       config,
       { grant_type: 'refresh_token', refresh_token: latest.refreshToken, redirect_uri: latest.redirectUri },

@@ -32,9 +32,11 @@ This project makes sense when:
 
 You don't need a Procore account, keys or a cloud account.
 The demo runs the real server code on your computer against a simulated Procore, with a made-up contractor and two projects.
-It needs Node 22.13 or newer.
+It needs Git and Node 22.13 or newer.
 
 ```bash
+git clone https://github.com/falconsg/procore-mcp.git
+cd procore-mcp
 npm install
 npm run demo        # a walkthrough in the terminal
 npm run demo:web    # the approval page, at http://localhost:8788/approvals
@@ -121,7 +123,7 @@ We didn't use one, because everyone who asks Claude would then see everything th
 **Things to know:**
 
 - If you let an AI assistant control a browser where an approver is signed in, it could click the button itself. Approve from a browser your assistant doesn't control.
-- Approvers see every proposal, including ones for projects they can't open in Procore. Choose them with that in mind.
+- Approvers see every proposal, including ones for projects they can't open in Procore, with the names of similar records the proposer could see. Choose them with that in mind.
 
 ## Limits
 
@@ -140,11 +142,13 @@ What we could not confirm in Procore's documentation:
 - Whether the proposer can open a draft RFI that the approver created.
 - Whether RFI questions keep their line breaks, and whether Procore's RFI search finds drafts. If it doesn't, the warning about similar RFIs misses them.
 - The exact names Procore uses for each kind of daily log entry. Kinds the server doesn't recognize are still counted and named in the answer.
+- Who may see daily log entries that are still pending in Procore. The documentation suggests only Admins can. If so, the warning about a note that already exists misses pending ones for everyone else.
 - Whether a note can be added to a day that is marked complete. The server refuses, to be safe.
 - How long a Procore sign-in lasts when nobody uses it. When it ends, the person signs in again.
 
 Other limits:
 
+- `get_daily_log` shows only entries that are approved in Procore, not pending ones.
 - Files and photos are listed by name but not opened. Custom fields are not shown.
 - Procore can't filter submittals by due date, so the server checks up to 1,000 per question and says so when there are more.
 - There is no tool that searches all projects at once. Claude asks about each project in turn.

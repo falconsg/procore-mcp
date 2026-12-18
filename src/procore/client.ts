@@ -20,6 +20,7 @@ export interface Paging {
 export interface Project {
   id: number;
   name: string;
+  timeZone: string;
   /** Today's date where the project is, YYYY-MM-DD. */
   today: string;
 }
@@ -40,16 +41,20 @@ const daysBetween = (from: string, to: string) => Math.round((Date.parse(to) - D
 const compact = <T extends Row>(row: T): Partial<T> =>
   Object.fromEntries(Object.entries(row).filter(([, v]) => v !== null && v !== undefined && v !== '' && !(Array.isArray(v) && !v.length))) as Partial<T>;
 
-/** Today's date in the project's own time zone, because "overdue" depends on it. */
-export function todayIn(timeZone: unknown, now = new Date()): string {
+/** The date in a project's own time zone, now or at a given moment. "Overdue" depends on it. */
+export function dateIn(timeZone: unknown, moment = new Date()): string {
   const format = (zone: string) =>
-    new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+    new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(moment);
   try {
     return format(String(timeZone));
   } catch {
     return format('UTC');
   }
 }
+
+/** The local date of one of Procore's UTC times, such as created_at. Due dates are plain dates and need no conversion. */
+const localDay = (value: unknown, { timeZone }: Project): string | null =>
+  Number.isNaN(Date.parse(String(value ?? ''))) ? null : dateIn(timeZone, new Date(String(value)));
 
 /** The kinds of daily log entries we show in full, by Procore's path, with the fields worth reading. */
 const LOGS: Record<string, { path: string; fields: (row: Row) => Row }> = {
@@ -141,12 +146,12 @@ export class ProcoreClient {
   async project(id: number): Promise<Project> {
     const before = this.known.get(id);
     if (before) return before;
-    const refuse = () => new ProcoreError('no_project', `There is no project ${id} that you can use here. list_projects shows the ones you can`, true);
+    const refuse = () => new ProcoreError('no_project', `There is no project ${id} that you can use here`, true);
     if (!this.isAllowed(id)) throw refuse();
     const { rows } = await this.api.list('/rest/v1.1/projects', { ...this.companyOnly(), 'filters[by_status]': 'All', 'filters[id]': [id] }, 1, 10);
     const row = rows.find((r) => r.id === id);
     if (!row) throw refuse();
-    const project = { id, name: String(row.name), today: todayIn(row.time_zone) };
+    const project = { id, name: String(row.name), timeZone: String(row.time_zone), today: dateIn(row.time_zone) };
     this.known.set(id, project);
     return project;
   }
@@ -214,7 +219,7 @@ export class ProcoreClient {
       today: project.today,
       ...this.rfiRow(project, r),
       ...compact({
-        created: day(r.created_at),
+        created: localDay(r.created_at, project),
         created_by: name(r.created_by),
         received_from: name(r.received_from),
         assignees: names(r.assignees),
@@ -226,9 +231,9 @@ export class ProcoreClient {
         schedule_impact_days: impact(r.schedule_impact),
       }),
       questions: (r.questions ?? []).map((q: Row) => ({
-        ...compact({ asked: day(q.question_date), by: q.created_by, text: cut(q.plain_text_body), files: files(q.attachments) }),
+        ...compact({ asked: localDay(q.question_date, project), by: q.created_by, text: cut(q.plain_text_body), files: files(q.attachments) }),
         answers: (q.answers ?? []).map((a: Row) =>
-          compact({ answered: day(a.answer_date), by: a.created_by, official: a.official, text: cut(a.plain_text_body), files: files(a.attachments) }),
+          compact({ answered: localDay(a.answer_date, project), by: a.created_by, official: a.official, text: cut(a.plain_text_body), files: files(a.attachments) }),
         ),
       })),
     };
@@ -249,7 +254,7 @@ export class ProcoreClient {
   async rfiManagerName(projectId: number, id: number): Promise<string> {
     const { rows } = await this.api.list(`/rest/v1.0/projects/${projectId}/rfis/potential_rfi_managers`, { 'filters[id]': [id] }, 1, 100);
     const person = rows.find((r) => r.id === id);
-    if (!person) throw badInput(`Person ${id} cannot be RFI Manager on this project. list_rfi_managers shows who can`);
+    if (!person) throw badInput(`Person ${id} cannot be RFI Manager on this project`);
     return String(person.name);
   }
 
@@ -418,8 +423,9 @@ export class ProcoreClient {
     }
   }
 
+  /** Also asks for notes that are still pending, which Procore leaves out otherwise. */
   async notes(projectId: number, date: string) {
-    return this.api.listAll(`/rest/v1.0/projects/${projectId}/notes_logs`, { log_date: date }, 3);
+    return this.api.listAll(`/rest/v1.0/projects/${projectId}/notes_logs`, { log_date: date, 'filters[status]': 'all' }, 3);
   }
 
   async createNote(projectId: number, note: { date: string; comment: string; isIssue: boolean }): Promise<Row> {

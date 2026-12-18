@@ -50,7 +50,9 @@ const back = (message?: string) => redirect(`/approvals${message ? `?m=${message
 
 export const APPROVAL_PATHS = ['/approvals', '/approvals/decide', '/approvals/resolve', '/procore/forget', '/logout'];
 
-export async function handleApprovals(request: Request, env: Env, services: Services): Promise<Response> {
+export type Background = Pick<ExecutionContext, 'waitUntil'>;
+
+export async function handleApprovals(request: Request, env: Env, services: Services, background: Background): Promise<Response> {
   const { vault, proposals } = services;
   const { pathname, searchParams } = new URL(request.url);
   const session = await currentSession(request, env, vault);
@@ -75,7 +77,10 @@ export async function handleApprovals(request: Request, env: Env, services: Serv
     case '/approvals/decide': {
       if (decision === 'reject') return back((await proposals.reject(id, person)) ? 'rejected' : 'gone');
       if (decision !== 'approve') return back();
-      return show(env, services, session, (await proposals.approve(id, person)).message);
+      const seen = String(form.get('seen') ?? '').split(',');
+      const work = proposals.approve(id, person, seen);
+      background.waitUntil(work); // finish even if the person closes the page or clicks twice
+      return show(env, services, session, (await work).message);
     }
     case '/approvals/resolve': {
       if (decision !== 'found' && decision !== 'missing') return back();

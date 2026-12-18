@@ -74,6 +74,16 @@ describe('keeping the sign-in fresh', () => {
     expect(await token()).toBe('demo-access-3');
   });
 
+  it('does not refresh again when another request just did', async () => {
+    later();
+    const stale = await demo.vault.signIn(demo.jordan.key);
+    await token();
+    const requests = demo.procore.tokenRequests;
+    const vault = { ...demo.vault, signIn: async () => stale, beginRefresh: demo.vault.beginRefresh, finishRefresh: demo.vault.finishRefresh };
+    expect(await getAccessToken(demo.env, vault as typeof demo.vault, demo.jordan.key, demo.procore.fetch)).toBe('demo-access-3');
+    expect(demo.procore.tokenRequests).toBe(requests);
+  });
+
   it('a new sign-in wins over a refresh that is still running', async () => {
     later();
     const fresh = await seal({ accessToken: 'new', refreshToken: 'r', accessExpiresAt: Date.now() + LATER, redirectUri: 'x' }, demo.env.TOKEN_ENCRYPTION_KEY, `procore-tokens:${demo.jordan.key}`);

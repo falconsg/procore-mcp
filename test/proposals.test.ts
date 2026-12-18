@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { type DemoEnvironment, demoEnvironment } from '../demo/environment';
 import { CLINIC, demoDay, FakeProcore, type Misbehavior, PEOPLE } from '../demo/fake-procore';
 import { type Draft, NoteInput, noteFrom, RfiInput, rfiFrom } from '../src/proposals/draft';
-import type { ProposalService } from '../src/proposals/service';
+import { duplicatesForApprover, type ProposalService } from '../src/proposals/service';
 
 const rfi = rfiFrom({
   project_id: CLINIC, subject: 'Temporary power', question: 'May we feed level 2 from LP-1?\n\nSee E-201.', rfi_manager_id: PEOPLE.morgan.id, drawing_number: 'E-201',
@@ -17,8 +17,10 @@ beforeEach(async () => {
   proposals = demo.services.proposals;
 });
 const propose = async (draft: Draft = rfi) => (await proposals.propose(draft, demo.jordan)).proposal;
-const approve = (id: string) => proposals.approve(id, demo.morgan);
 const find = async (id: string) => (await proposals.list(null)).find((p) => p.id === id)!;
+const onPage = async (id: string) => duplicatesForApprover(await find(id)).found;
+/** Click the button on a freshly loaded page. */
+const approve = async (id: string) => proposals.approve(id, demo.morgan, (await onPage(id)).map((d) => d.id));
 
 describe('proposing', () => {
   it('shows names and creates nothing', async () => {
@@ -33,7 +35,7 @@ describe('proposing', () => {
 
   it('returns the open proposal when the same one comes again', async () => {
     const first = await propose();
-    expect(await proposals.propose(rfi, demo.jordan)).toMatchObject({ existing: true, proposal: { id: first.id } });
+    expect(await proposals.propose(rfi, demo.jordan)).toMatchObject({ existing: 'mine', proposal: { id: first.id } });
     expect(await proposals.list(null)).toHaveLength(1);
   });
 
@@ -137,7 +139,7 @@ describe('approving', () => {
     const { id } = await propose();
     const { buildServices } = await import('../src/services');
     const other = buildServices({ ...demo.env, PROCORE_COMPANY_ID: '77' }, demo.vault, demo.procore.fetch).proposals;
-    expect((await other.approve(id, demo.morgan)).outcome).toBe('not_pending');
+    expect((await other.approve(id, demo.morgan, [])).outcome).toBe('not_pending');
     expect(await other.reject(id, demo.morgan)).toBe(false);
     expect(await other.list(null)).toEqual([]);
   });
@@ -146,7 +148,7 @@ describe('approving', () => {
 describe('look-alikes', () => {
   it('warns about an RFI with the same subject, ignoring capitals', async () => {
     const { duplicates } = await propose({ ...rfi, subject: 'Door Hardware for exam rooms' } as Draft);
-    expect(duplicates).toEqual({ complete: true, found: [{ recordId: '9002', label: 'RFI 13 "Door hardware for exam rooms", open' }] });
+    expect(duplicates).toEqual({ complete: true, found: [{ id: '9002', label: 'RFI 13 "Door hardware for exam rooms", open' }] });
   });
 
   it('warns when the same thing was created before', async () => {
@@ -160,8 +162,41 @@ describe('look-alikes', () => {
     const { id } = await propose();
     demo.procore.data.rfis.push({ ...demo.procore.data.rfis[0], id: 9300, subject: 'Temporary power' });
     expect((await approve(id)).outcome).toBe('review_again');
-    expect((await find(id)).duplicates.found).toHaveLength(1);
+    expect(await onPage(id)).toHaveLength(1);
+    // A colleague's older page did not show it, so approving there asks again too.
+    expect((await proposals.approve(id, demo.morgan, [])).outcome).toBe('review_again');
+    expect(demo.procore.creates).toHaveLength(0);
     expect((await approve(id)).outcome).toBe('created');
+  });
+
+  it('warns about a record a person confirmed by hand, even if the search misses it', async () => {
+    const first = await propose();
+    demo.procore.nextCreate = 'saved_but_no_answer';
+    await approve(first.id);
+    await proposals.resolve(first.id, true, demo.morgan);
+    demo.procore.data.rfis.pop(); // as if Procore's search did not return drafts
+    expect((await propose()).duplicates.found).toEqual([{ id: first.id, label: `Created earlier through this server as ${first.id}` }]);
+  });
+
+  it('warns about a note that is still pending in Procore', async () => {
+    demo.procore.collaborators.add(PEOPLE.morgan.id);
+    await approve((await propose(note)).id);
+    demo.procore.data.logs.notes_logs.at(-1)!.comment = 'Rough-in stopped at grid B.';
+    expect((await propose(note)).duplicates.found[0].label).toContain('Note by Morgan Example');
+  });
+
+  it('does not tell the proposer about a private RFI that only the approver can see', async () => {
+    const secret = demo.procore.data.rfis.find((r) => r.id === 9004)!;
+    const { id, duplicates } = await propose({ ...rfi, subject: secret.subject } as Draft);
+    expect(duplicates.found).toEqual([]);
+    expect((await approve(id)).outcome).toBe('review_again');
+    expect((await onPage(id))[0].id).toBe('9004');
+    expect((await proposals.list(demo.jordan.email))[0].duplicates.found).toEqual([]);
+    // The same the other way round: Jordan repeats what Morgan proposed.
+    const mine = await proposals.propose({ ...rfi, subject: secret.subject, question: 'Other' } as Draft, demo.morgan);
+    expect(mine.proposal.duplicates.found).toHaveLength(1);
+    const again = await proposals.propose({ ...rfi, subject: secret.subject, question: 'Other' } as Draft, demo.jordan);
+    expect(again).toMatchObject({ existing: 'a colleague', proposal: { id: mine.proposal.id, duplicates: { found: [] } } });
   });
 });
 
@@ -185,6 +220,18 @@ describe('when Procore does not answer clearly', () => {
     expect((await approve(other.id)).outcome).toBe('created');
   });
 
+  it('says so when the record was created but could not be checked', async () => {
+    const { id } = await propose();
+    const { buildServices } = await import('../src/services');
+    const cutOff = buildServices(demo.env, demo.vault, async (input, init) =>
+      /rfis\/9500/.test(input) ? FakeProcore.tooMany(1800) : demo.procore.fetch(input, init),
+    );
+    expect(await cutOff.proposals.approve(id, demo.morgan, [])).toMatchObject({
+      outcome: 'uncertain',
+      message: expect.stringMatching(/^Procore created record 9500, but it could not be checked/),
+    });
+  });
+
   it('marks a clear refusal as failed and carries on', async () => {
     const { id } = await propose();
     demo.procore.nextCreate = 'refuses';
@@ -204,7 +251,7 @@ describe('when Procore does not answer clearly', () => {
       }
       return realFetch(input, init);
     });
-    expect((await limited.proposals.approve(id, demo.morgan)).outcome).toBe('try_again');
+    expect((await limited.proposals.approve(id, demo.morgan, [])).outcome).toBe('try_again');
     expect(posts).toBe(1);
     expect(await find(id)).toMatchObject({ status: 'pending' });
   });
